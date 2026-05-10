@@ -1,0 +1,8 @@
+source "D:/esp/.espressif/v5.5.4/esp-idf/components/bootloader/Kconfig.projbuild"
+source "D:/esp/.espressif/v5.5.4/esp-idf/components/esp_app_format/Kconfig.projbuild"
+source "D:/esp/.espressif/v5.5.4/esp-idf/components/esp_rom/Kconfig.projbuild"
+source "D:/esp/.espressif/v5.5.4/esp-idf/components/esp_tee/Kconfig.projbuild"
+source "D:/esp/.espressif/v5.5.4/esp-idf/components/esptool_py/Kconfig.projbuild"
+source "D:/esp/.espressif/v5.5.4/esp-idf/components/partition_table/Kconfig.projbuild"
+source "C:/Users/24115/Desktop/esp-dev-kits-master/examples/esp-sensairshuttle/examples/gesture_recognition/main/Kconfig.projbuild"
+source "C:/Users/24115/Desktop/esp-dev-kits-master/examples/esp-sensairshuttle/examples/gesture_recognition/managed_components/espressif__esp-nn/Kconfig.projbuild"

@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(pip uninstall *)",
+      "Bash(where conda *)",
+      "Bash(where choco *)",
+      "Bash(where scoop *)",
+      "Bash(echo \"---exists:$?\")"
+    ]
+  }
+}
