@@ -6,6 +6,6 @@
 void motion_state_init(motion_state_t *st);
 void motion_state_update(motion_state_t *st,
                          const imu_fused_t *waist,
-                         const imu_packet_t *wrist);
+                         const imu_fused_t *wrist);
 
 #endif

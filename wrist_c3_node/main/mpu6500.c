@@ -56,7 +56,7 @@ static esp_err_t mpu_read_bytes(uint8_t reg, uint8_t *buf, uint8_t len)
     i2c_master_start(cmd);
     i2c_master_write_byte(cmd, (MPU_ADDR << 1) | I2C_MASTER_READ, true);
     for (uint8_t i = 0; i < len; i++) {
-        i2c_master_read(cmd, &buf[i], i < len - 1 ? I2C_MASTER_ACK : I2C_MASTER_NACK);
+        i2c_master_read(cmd, &buf[i], 1, i < len - 1 ? I2C_MASTER_ACK : I2C_MASTER_NACK);
     }
     i2c_master_stop(cmd);
     esp_err_t err = i2c_master_cmd_begin(I2C_MASTER_NUM, cmd, pdMS_TO_TICKS(100));

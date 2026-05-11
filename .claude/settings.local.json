@@ -5,7 +5,11 @@
       "Bash(where conda *)",
       "Bash(where choco *)",
       "Bash(where scoop *)",
-      "Bash(echo \"---exists:$?\")"
+      "Bash(echo \"---exists:$?\")",
+      "Bash(idf.py build *)",
+      "Read(//d/esp/.espressif/v5.5.4/esp-idf/**)",
+      "Bash(ls -d /d/ESP*/)",
+      "Read(//d//**)"
     ]
   }
 }

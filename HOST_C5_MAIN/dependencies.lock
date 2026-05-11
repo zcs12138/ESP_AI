@@ -27,30 +27,6 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 0.5.3
-  espressif/esp_lcd_touch:
-    component_hash: 3f85a7d95af876f1a6ecca8eb90a81614890d0f03a038390804e5a77e2caf862
-    dependencies:
-    - name: idf
-      require: private
-      version: '>=4.4.2'
-    source:
-      registry_url: https://components.espressif.com
-      type: service
-    version: 1.2.1
-  espressif/esp_lcd_touch_cst816s:
-    component_hash: a562ca3238756cca575908ed2cc4da4bab95f3815180b4f01f4c949b658bdd6d
-    dependencies:
-    - name: espressif/esp_lcd_touch
-      registry_url: https://components.espressif.com
-      require: public
-      version: ^1.2.0
-    - name: idf
-      require: private
-      version: '>=5.2'
-    source:
-      registry_url: https://components.espressif.com/
-      type: service
-    version: 1.1.1~1
   espressif/esp_lvgl_port:
     component_hash: b6360960f47b6776462e7092861b3ea66477ffb762a01baa0aecbb3d74cd50f4
     dependencies:
@@ -87,15 +63,15 @@ dependencies:
     component_hash: 17e68bfd21f0edf4c3ee838e2273da840bf3930e5dbc3bfa6c1190c3aed41f9f
     dependencies: []
     source:
-      registry_url: https://components.espressif.com
+      registry_url: https://components.espressif.com/
       type: service
     version: 9.4.0
 direct_dependencies:
 - espressif/bmi270_sensor
-- espressif/esp_lcd_touch_cst816s
 - espressif/esp_lvgl_port
 - espressif/i2c_bus
 - idf
-manifest_hash: dd2668a0d7508bd93d8d83d84c6da8a2fb666a4f0d7bcdeab7d9b4756468c98b
+- lvgl/lvgl
+manifest_hash: ec2ce458554b9fa68c84209f3013d06179a2ae0f016bac475487d9b79fd2ab72
 target: esp32c5
 version: 2.0.0

@@ -16,10 +16,10 @@
 - **MCU**: ESP32-C5, RISC-V, 单核 240MHz
 - **IMU**: BMI270 六轴 (I2C: SDA=GPIO2, SCL=GPIO3, addr=0x68)
 - **地磁**: BMM350 (与 BMI270 共享 I2C 总线)
-- **显示**: ILI9341 LCD, 240x284, SPI (CS=GPIO25, DC=GPIO26, SCLK=GPIO24, MOSI=GPIO23)
+- **显示**: ST7789P3 LCD, 240x284, 4-line SPI (CS=GPIO25, DC=GPIO26, SCLK=GPIO24, MOSI=GPIO23, PWR_CTRL=GPIO5)
 - **触摸**: CST816S (I2C addr=0x15, 与 IMU 共享 I2C 总线)
 - **音频**: PDM 输出 (I2S, GPIO10 speaker_n)
-- **Flash**: 2MB
+- **Flash**: 16MB, PSRAM: 8MB (ESP32-C5-WROOM-1 N16R8)
 
 ### 手腕子节点 - ESP32-C3
 - **MCU**: ESP32-C3, RISC-V, 单核 160MHz
@@ -33,7 +33,7 @@
 - **姿态解算**: Mahony AHRS 滤波器 (双实例: 腰部+手腕)
 - **动作分析**: 状态机分阶段检测 + 多维评分
 - **边缘 AI**: ESP-DL / TFLite Micro 动作分类
-- **UI**: LVGL 驱动 ILI9341 LCD
+- **UI**: LVGL 驱动 ST7789P3 LCD
 - **音频**: ESP-ADF TTS 语音播报
 - **云端**: 火山引擎豆包大模型 (200 万 token 免费额度)
 - **存储**: NVS Flash 存储自定义动作特征

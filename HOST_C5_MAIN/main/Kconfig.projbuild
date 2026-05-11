@@ -12,10 +12,4 @@ menu "ESP_AI Configuration"
         help
             WiFi password.
 
-    config LLM_API_KEY
-        string "LLM API Key (Doubao)"
-        default "sk-xxx"
-        help
-            Volcengine Doubao API key for LLM feedback.
-
 endmenu

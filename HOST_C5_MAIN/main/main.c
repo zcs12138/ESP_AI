@@ -2,8 +2,6 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "freertos/semphr.h"
-#include "esp_rom_sys.h"
 #include "esp_log.h"
 
 #include "imu_host.h"
@@ -13,12 +11,10 @@
 #include "fusion.h"
 #include "gesture_recognize.h"
 #include "data_type.h"
-#include "llm_client.h"
 #include "display.h"
 #include "ui.h"
 
-/* API Key from menuconfig: idf.py menuconfig → ESP_AI Configuration */
-#define LLM_API_KEY  CONFIG_LLM_API_KEY
+static const char *TAG = "APP";
 
 /* imu_fused_t → imu_packet_t 转换（给 fusion_update 用） */
 static void fused_to_packet(const imu_fused_t *f, imu_packet_t *p)
@@ -29,13 +25,28 @@ static void fused_to_packet(const imu_fused_t *f, imu_packet_t *p)
     p->gx = f->gx;  p->gy = f->gy;  p->gz = f->gz;
 }
 
+static const char *motion_name(motion_type_t mt)
+{
+    switch (mt) {
+        case MOTION_SQUAT:          return "SQUAT";
+        case MOTION_LUNGE:          return "LUNGE";
+        case MOTION_SITUP:          return "SITUP";
+        case MOTION_JUMP:           return "JUMP";
+        case MOTION_SIDEBEND:       return "SIDEBEND";
+        case MOTION_BICEP_CURL:     return "BICEP_CURL";
+        case MOTION_OVERHEAD_PRESS: return "OVERHEAD_PRESS";
+        case MOTION_ARM_RAISE:      return "ARM_RAISE";
+        default:                    return "DETECTING";
+    }
+}
+
 void app_main(void)
 {
-    imu_fused_t  waist_raw;     /* BMI270 原始读数 */
-    imu_packet_t wrist_raw;     /* ESP-NOW 手腕数据 */
-    imu_packet_t waist_pkt;     /* 转换后的腰部包 */
-    imu_fused_t  waist_fused;   /* Mahony 融合后腰部 */
-    imu_fused_t  wrist_fused;   /* Mahony 融合后手腕 */
+    imu_fused_t  waist_raw;
+    imu_packet_t wrist_raw;
+    imu_packet_t waist_pkt;
+    imu_fused_t  waist_fused;
+    imu_fused_t  wrist_fused;
     motion_state_t motion;
 
     memset(&waist_raw,   0, sizeof(waist_raw));
@@ -52,13 +63,7 @@ void app_main(void)
     display_init();
     ui_init();
 
-    esp_rom_printf("HOST C5 START | IMU:%s\n", imu_ok ? "OK" : "FAIL");
-
-    bool llm_inited = false;
-    int  last_rep   = 0;
-    bool was_training = false;
-    char llm_buf[256];
-    memset(llm_buf, 0, sizeof(llm_buf));
+    uint32_t last_print_cnt = 0;
 
     while (1)
     {
@@ -72,40 +77,29 @@ void app_main(void)
         }
 
         if (wrist_ok) {
-            motion_state_update(&motion, &waist_fused, &wrist_raw);
+            motion_state_update(&motion, &waist_fused, &wrist_fused);
         }
 
+        /* Gesture commands: wrist rotation to start/stop training */
         gesture_cmd_t cmd = detect_gesture(&wrist_raw);
-        (void)cmd;
-
-        /* LLM: WiFi 连接后初始化 */
-        if (!llm_inited && wifi_is_connected()) {
-            llm_client_init(LLM_API_KEY);
-            llm_inited = true;
+        if (cmd == GESTURE_START) {
+            motion.is_training = true;
+        } else if (cmd == GESTURE_STOP) {
+            motion.is_training = false;
+            motion.phase = PHASE_IDLE;
         }
 
-        /* LLM: 每完成一个深蹲，请求实时反馈 */
-        if (llm_inited && motion.rep_count > last_rep) {
-            last_rep = motion.rep_count;
-            llm_request_feedback(motion.rep_count,
-                                waist_fused.roll, waist_fused.pitch,
-                                wrist_raw.ax, wrist_raw.ay, wrist_raw.az);
+        /* Print status on rep count change or motion type detection */
+        if (motion.rep_count != last_print_cnt) {
+            last_print_cnt = motion.rep_count;
         }
 
-        /* LLM: 训练结束时请求总结 */
-        if (llm_inited && was_training && !motion.is_training) {
-            llm_request_summary(motion.rep_count, 0);
+        /* Update display every ~500ms */
+        static int loop_cnt = 0;
+        if (loop_cnt++ % 50 == 0) {
+            ui_update(&motion, &waist_fused, &wrist_raw,
+                      wifi_is_connected(), "");
         }
-        was_training = motion.is_training;
-
-        /* LLM: 检查是否有回复 */
-        if (llm_inited && llm_get_response(llm_buf, sizeof(llm_buf))) {
-            ui_update_llm(llm_buf);
-        }
-
-        /* Update display */
-        ui_update(&motion, &waist_fused, &wrist_raw,
-                  wifi_is_connected(), llm_buf);
 
         vTaskDelay(pdMS_TO_TICKS(10));  /* 100Hz */
     }

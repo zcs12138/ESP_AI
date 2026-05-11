@@ -35,6 +35,19 @@ typedef struct {
     float yaw;
 } imu_fused_t;
 
+/* ================= 动作类型 ================= */
+typedef enum {
+    MOTION_UNKNOWN = 0,
+    MOTION_SQUAT,           // 深蹲：腰部 pitch 大幅变化
+    MOTION_LUNGE,           // 弓步：pitch 中幅 + 手腕前伸
+    MOTION_SITUP,           // 仰卧起坐：pitch 持续变化，手腕稳定
+    MOTION_JUMP,            // 开合跳/纵跳：垂直加速度大，pitch 小
+    MOTION_SIDEBEND,        // 体侧屈：腰部 roll 变化
+    MOTION_BICEP_CURL,      // 二头弯举：手腕周期运动，腰部稳定
+    MOTION_OVERHEAD_PRESS,  // 肩推：手腕垂直加速度，腰部稳定
+    MOTION_ARM_RAISE,       // 手臂前举/侧举：手腕持续位置变化
+} motion_type_t;
+
 /* ================= 动作阶段 ================= */
 typedef enum {
     PHASE_IDLE = 0,
@@ -63,10 +76,14 @@ typedef struct {
 /* ================= 动作状态 ================= */
 typedef struct {
     motion_phase_t phase;
+    motion_type_t  motion_type;
     uint32_t rep_count;
     bool is_training;
     float waist_pitch_peak;
     float wrist_var_peak;
+    float pitch_baseline;       // 训练开始时的基准 pitch
+    float roll_baseline;        // 训练开始时的基准 roll
+    float az_peak;              // 垂直加速度峰值 (用于跳跃检测)
 } motion_state_t;
 
 #ifdef __cplusplus

@@ -14,5 +14,6 @@
     "--query-driver=**",
     "--compile-commands-dir=d:\\ESP_AI\\wrist_c3_node\\build"
   ],
-  "idf.flashType": "UART"
+  "idf.flashType": "UART",
+  "idf.monitorPort": "COM6"
 }
