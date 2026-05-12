@@ -1,0 +1,26 @@
+# Build artifacts
+**/build/
+build/
+*.o
+*.a
+*.bin
+*.elf
+*.map
+sdkconfig
+sdkconfig.old
+
+# Managed components
+**/managed_components/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Python
+__pycache__/
+*.pyc
