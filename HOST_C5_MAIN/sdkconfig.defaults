@@ -16,3 +16,17 @@ CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
+
+# Use new I2C master driver for i2c_bus component (required for esp_board_manager compatibility)
+# When disabled, i2c_bus_v2 will reuse the externally initialized bus handle from esp_board_manager
+CONFIG_I2C_BUS_BACKWARD_CONFIG=n
+
+# esp_board_manager board configuration (from board_manager.defaults)
+CONFIG_ESP_BOARD_ESP_SENSAIRSHUTTLE=y
+CONFIG_ESP_BOARD_NAME="esp_SensairShuttle"
+CONFIG_ESP_BOARD_PERIPH_GPIO_SUPPORT=y
+CONFIG_ESP_BOARD_PERIPH_I2C_SUPPORT=y
+CONFIG_ESP_BOARD_PERIPH_SPI_SUPPORT=y
+CONFIG_ESP_BOARD_DEV_DISPLAY_LCD_SUPPORT=y
+CONFIG_ESP_BOARD_DEV_LCD_TOUCH_I2C_SUPPORT=y
+CONFIG_ESP_BOARD_DEV_DISPLAY_LCD_SUB_SPI_SUPPORT=y

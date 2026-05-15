@@ -4,6 +4,7 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 
+#include "esp_board_manager.h"
 #include "imu_host.h"
 #include "espnow_recv.h"
 #include "wifi_espnow_init.h"
@@ -55,11 +56,18 @@ void app_main(void)
     memset(&wrist_fused, 0, sizeof(wrist_fused));
 
     espnow_recv_init();
+
+    /* Initialize esp_board_manager (SPI, GPIO, LCD panel via YAML config) */
+    esp_err_t bm_ret = esp_board_manager_init();
+    if (bm_ret != ESP_OK) {
+        ESP_LOGE(TAG, "esp_board_manager_init failed: %s", esp_err_to_name(bm_ret));
+    }
+
     bool imu_ok = imu_host_init();
     fusion_init();
     motion_state_init(&motion);
 
-    /* Display init (must be after imu_host_init for shared I2C bus) */
+    /* Display init (must be after imu_host_init for shared I2C bus / touch) */
     display_init();
     ui_init();
 

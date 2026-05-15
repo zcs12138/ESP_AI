@@ -1,6 +1,7 @@
 #include "ui.h"
 
 #include "lvgl.h"
+#include "esp_lvgl_port.h"
 #include <stdio.h>
 
 static lv_obj_t *lbl_title  = NULL;
@@ -11,8 +12,10 @@ static lv_obj_t *lbl_llm    = NULL;
 
 void ui_init(void)
 {
+    if (!lvgl_port_lock(1000)) return;
+
     lv_obj_t *scr = lv_screen_active();
-    if (!scr) return;
+    if (!scr) { lvgl_port_unlock(); return; }
     lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
     lv_obj_set_style_text_color(scr, lv_color_white(), 0);
 
@@ -42,6 +45,8 @@ void ui_init(void)
     lv_label_set_long_mode(lbl_llm, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(lbl_llm, 220);
     lv_obj_align(lbl_llm, LV_ALIGN_BOTTOM_MID, 0, -10);
+
+    lvgl_port_unlock();
 }
 
 static const char *phase_str(motion_phase_t ph)
@@ -61,6 +66,8 @@ void ui_update(const motion_state_t *motion,
                bool wifi_ok, const char *llm_text)
 {
     if (!motion) return;
+
+    if (!lvgl_port_lock(100)) return;
 
     if (lbl_status) {
         char buf[64];
@@ -82,11 +89,15 @@ void ui_update(const motion_state_t *motion,
     if (lbl_llm && llm_text && llm_text[0]) {
         lv_label_set_text(lbl_llm, llm_text);
     }
+
+    lvgl_port_unlock();
 }
 
 void ui_update_llm(const char *llm_text)
 {
+    if (!lvgl_port_lock(100)) return;
     if (lbl_llm && llm_text && llm_text[0]) {
         lv_label_set_text(lbl_llm, llm_text);
     }
+    lvgl_port_unlock();
 }

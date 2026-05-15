@@ -9,7 +9,9 @@
       "Bash(idf.py build *)",
       "Read(//d/esp/.espressif/v5.5.4/esp-idf/**)",
       "Bash(ls -d /d/ESP*/)",
-      "Read(//d//**)"
+      "Read(//d//**)",
+      "Bash(idf.py reconfigure *)",
+      "Bash(git checkout *)"
     ]
   }
 }
