@@ -1,25 +1,264 @@
+/*
+ * LLM Client — Doubao (豆包) API from Volcengine (火山引擎)
+ * API compatible with OpenAI chat completions format.
+ *
+ * Endpoint: https://ark.cn-beijing.volces.com/api/v3/chat/completions
+ * Auth: Bearer token (API Key)
+ *
+ * TODO: Replace DOUBAO_API_KEY and DOUBAO_ENDPOINT_ID with your actual values.
+ */
 #include "llm_client.h"
+
 #include <string.h>
+#include <stdlib.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_log.h"
+#include "esp_http_client.h"
+#include "cJSON.h"
+
+static const char *TAG = "llm_client";
+
+/* ── Configuration — replace with your actual values ── */
+#define DOUBAO_API_KEY      "YOUR_VEI_API_KEY_HERE"
+#define DOUBAO_API_URL      "https://ai-gateway.vei.volces.com/v1/chat/completions"
+#define DOUBAO_MODEL        "doubao-seed-1.6-vision"
+
+/* ── System prompt for fitness trainer ── */
+#define SYSTEM_PROMPT \
+    "你是一个专业的健身教练助手。用户正在进行穿戴式健身训练。" \
+    "根据传感器数据（动作次数、角度、加速度）给出简短的中文纠错建议。" \
+    "要求：1.语言口语化 2.每次反馈不超过50字 3.指出问题并给出正确做法"
+
+/* ── Response buffer ── */
+#define RESPONSE_BUF_SIZE   512
+static char s_response_buf[RESPONSE_BUF_SIZE];
+static volatile bool s_response_ready = false;
+static char s_api_key[128] = DOUBAO_API_KEY;
+
+/* ── HTTP response accumulation ── */
+#define HTTP_BUF_SIZE       2048
+static char *s_http_buf = NULL;
+static int   s_http_len = 0;
+
+static esp_err_t http_event_handler(esp_http_client_event_t *evt)
+{
+    switch (evt->event_id) {
+    case HTTP_EVENT_ON_DATA:
+        if (s_http_buf && (s_http_len + evt->data_len < HTTP_BUF_SIZE)) {
+            memcpy(s_http_buf + s_http_len, evt->data, evt->data_len);
+            s_http_len += evt->data_len;
+            s_http_buf[s_http_len] = '\0';
+        }
+        break;
+    default:
+        break;
+    }
+    return ESP_OK;
+}
+
+/* ── Build JSON request body ── */
+static char *build_request_json(const char *user_msg)
+{
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "model", DOUBAO_MODEL);
+    cJSON_AddNumberToObject(root, "temperature", 0.7);
+    cJSON_AddNumberToObject(root, "max_tokens", 100);
+
+    cJSON *messages = cJSON_AddArrayToObject(root, "messages");
+
+    /* System message */
+    cJSON *sys_msg = cJSON_CreateObject();
+    cJSON_AddStringToObject(sys_msg, "role", "system");
+    cJSON_AddStringToObject(sys_msg, "content", SYSTEM_PROMPT);
+    cJSON_AddItemToArray(messages, sys_msg);
+
+    /* User message */
+    cJSON *user_msg_obj = cJSON_CreateObject();
+    cJSON_AddStringToObject(user_msg_obj, "role", "user");
+    cJSON_AddStringToObject(user_msg_obj, "content", user_msg);
+    cJSON_AddItemToArray(messages, user_msg_obj);
+
+    char *json = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    return json;
+}
+
+/* ── Parse response to extract assistant message ── */
+static bool parse_response(const char *json_str, char *out, size_t out_size)
+{
+    cJSON *root = cJSON_Parse(json_str);
+    if (!root) return false;
+
+    cJSON *choices = cJSON_GetObjectItem(root, "choices");
+    if (!choices || !cJSON_IsArray(choices)) {
+        cJSON_Delete(root);
+        return false;
+    }
+
+    cJSON *first = cJSON_GetArrayItem(choices, 0);
+    if (!first) {
+        cJSON_Delete(root);
+        return false;
+    }
+
+    cJSON *message = cJSON_GetObjectItem(first, "message");
+    if (!message) {
+        cJSON_Delete(root);
+        return false;
+    }
+
+    cJSON *content = cJSON_GetObjectItem(message, "content");
+    if (!content || !cJSON_IsString(content)) {
+        cJSON_Delete(root);
+        return false;
+    }
+
+    strncpy(out, content->valuestring, out_size - 1);
+    out[out_size - 1] = '\0';
+    cJSON_Delete(root);
+    return true;
+}
+
+/* ── Send request to Doubao API (blocking) ── */
+static bool send_request(const char *user_msg)
+{
+    char *req_body = build_request_json(user_msg);
+    if (!req_body) {
+        ESP_LOGE(TAG, "Failed to build request JSON");
+        return false;
+    }
+
+    /* Allocate HTTP response buffer */
+    s_http_buf = malloc(HTTP_BUF_SIZE);
+    if (!s_http_buf) {
+        free(req_body);
+        ESP_LOGE(TAG, "Failed to allocate HTTP buffer");
+        return false;
+    }
+    s_http_len = 0;
+    s_http_buf[0] = '\0';
+
+    char auth_header[256];
+    snprintf(auth_header, sizeof(auth_header), "Bearer %s", s_api_key);
+
+    esp_http_client_config_t config = {
+        .url = DOUBAO_API_URL,
+        .method = HTTP_METHOD_POST,
+        .event_handler = http_event_handler,
+        .timeout_ms = 10000,
+        .buffer_size = 2048,
+    };
+
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (!client) {
+        free(req_body);
+        free(s_http_buf);
+        s_http_buf = NULL;
+        ESP_LOGE(TAG, "HTTP client init failed");
+        return false;
+    }
+
+    esp_http_client_set_header(client, "Content-Type", "application/json");
+    esp_http_client_set_header(client, "Authorization", auth_header);
+    esp_http_client_set_post_field(client, req_body, strlen(req_body));
+
+    esp_err_t err = esp_http_client_perform(client);
+    int status = esp_http_client_get_status_code(client);
+
+    bool success = false;
+    if (err == ESP_OK && status == 200) {
+        success = parse_response(s_http_buf, s_response_buf, RESPONSE_BUF_SIZE);
+        if (success) {
+            s_response_ready = true;
+            ESP_LOGI(TAG, "LLM response: %s", s_response_buf);
+        } else {
+            ESP_LOGE(TAG, "Failed to parse LLM response");
+            ESP_LOGD(TAG, "Raw response: %s", s_http_buf ? s_http_buf : "(null)");
+        }
+    } else {
+        ESP_LOGE(TAG, "HTTP request failed: err=%s, status=%d",
+                 esp_err_to_name(err), status);
+        if (s_http_buf) {
+            ESP_LOGD(TAG, "Response body: %s", s_http_buf);
+        }
+    }
+
+    esp_http_client_cleanup(client);
+    free(req_body);
+    free(s_http_buf);
+    s_http_buf = NULL;
+
+    return success;
+}
+
+/* ── Background task for async LLM requests ── */
+typedef struct {
+    char user_msg[256];
+} llm_task_arg_t;
+
+static void llm_task(void *arg)
+{
+    llm_task_arg_t *task_arg = (llm_task_arg_t *)arg;
+    send_request(task_arg->user_msg);
+    free(task_arg);
+    vTaskDelete(NULL);
+}
+
+/* ── Public API ── */
 
 void llm_client_init(const char *api_key)
 {
-    (void)api_key;
+    if (api_key && api_key[0]) {
+        strncpy(s_api_key, api_key, sizeof(s_api_key) - 1);
+        s_api_key[sizeof(s_api_key) - 1] = '\0';
+    }
+    s_response_buf[0] = '\0';
+    s_response_ready = false;
+    ESP_LOGI(TAG, "LLM client initialized");
 }
 
 void llm_request_feedback(int rep_count, float roll, float pitch,
                           float ax, float ay, float az)
 {
-    (void)rep_count; (void)roll; (void)pitch;
-    (void)ax; (void)ay; (void)az;
+    char user_msg[256];
+    snprintf(user_msg, sizeof(user_msg),
+             "训练数据：%d次，腰部角度 roll=%.1f pitch=%.1f，加速度 ax=%.2f ay=%.2f az=%.2f。"
+             "请给出简短的纠错建议。",
+             rep_count, roll, pitch, ax, ay, az);
+
+    llm_task_arg_t *arg = malloc(sizeof(llm_task_arg_t));
+    if (!arg) return;
+    strncpy(arg->user_msg, user_msg, sizeof(arg->user_msg) - 1);
+    arg->user_msg[sizeof(arg->user_msg) - 1] = '\0';
+
+    s_response_ready = false;
+    xTaskCreatePinnedToCore(llm_task, "llm_task", 8192, arg, 3, NULL, 0);
 }
 
 void llm_request_summary(int rep_count, int duration_sec)
 {
-    (void)rep_count; (void)duration_sec;
+    char user_msg[256];
+    snprintf(user_msg, sizeof(user_msg),
+             "训练结束。总计%d次，耗时%d秒。请生成简短的训练总结。",
+             rep_count, duration_sec);
+
+    llm_task_arg_t *arg = malloc(sizeof(llm_task_arg_t));
+    if (!arg) return;
+    strncpy(arg->user_msg, user_msg, sizeof(arg->user_msg) - 1);
+    arg->user_msg[sizeof(arg->user_msg) - 1] = '\0';
+
+    s_response_ready = false;
+    xTaskCreatePinnedToCore(llm_task, "llm_task", 8192, arg, 3, NULL, 0);
 }
 
 bool llm_get_response(char *buf, size_t buf_size)
 {
-    if (buf && buf_size) buf[0] = '\0';
-    return false;
+    if (!s_response_ready) return false;
+    if (!buf || buf_size == 0) return false;
+
+    strncpy(buf, s_response_buf, buf_size - 1);
+    buf[buf_size - 1] = '\0';
+    s_response_ready = false;
+    return true;
 }

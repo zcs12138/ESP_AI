@@ -11,6 +11,7 @@ idf_component_register(
         "llm_client.c"
         "display.cpp"
         "ui.cpp"
+        "cn_font.c"
         # esp_board_manager generated board config (from idf.py bmgr)
         "${CMAKE_CURRENT_SOURCE_DIR}/../components/gen_bmgr_codes/gen_board_info.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/../components/gen_bmgr_codes/gen_board_periph_config.c"

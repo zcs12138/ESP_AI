@@ -1,27 +1,22 @@
 CONFIG_LV_FONT_MONTSERRAT_12=y
+CONFIG_LV_FONT_MONTSERRAT_14=y
 CONFIG_LV_FONT_MONTSERRAT_16=y
+CONFIG_LV_FONT_MONTSERRAT_48=y
 
 # Disable all console output (UART0 TX = GPIO24 = LCD SCLK)
 CONFIG_ESP_CONSOLE_NONE=y
-CONFIG_LOG_DEFAULT_LEVEL=0
 
 # Use custom partition table
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
-# Board has 16MB Flash
-CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
-
-# 8MB Octal PSRAM (ESP32-C5-WROOM-1 N16R8)
+# 8MB PSRAM (ESP32-C5-WROOM-1 N16R8)
 CONFIG_SPIRAM=y
-CONFIG_SPIRAM_MODE_OCT=y
-CONFIG_SPIRAM_SPEED_80M=y
 
-# Use new I2C master driver for i2c_bus component (required for esp_board_manager compatibility)
-# When disabled, i2c_bus_v2 will reuse the externally initialized bus handle from esp_board_manager
+# Use new I2C master driver for i2c_bus component
 CONFIG_I2C_BUS_BACKWARD_CONFIG=n
 
-# esp_board_manager board configuration (from board_manager.defaults)
+# esp_board_manager board configuration
 CONFIG_ESP_BOARD_ESP_SENSAIRSHUTTLE=y
 CONFIG_ESP_BOARD_NAME="esp_SensairShuttle"
 CONFIG_ESP_BOARD_PERIPH_GPIO_SUPPORT=y

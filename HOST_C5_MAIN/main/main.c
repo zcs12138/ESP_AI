@@ -97,6 +97,14 @@ void app_main(void)
             motion.phase = PHASE_IDLE;
         }
 
+        /* Touch: tap screen to toggle training */
+        if (ui_check_touch_toggle()) {
+            motion.is_training = !motion.is_training;
+            if (!motion.is_training) {
+                motion.phase = PHASE_IDLE;
+            }
+        }
+
         /* Print status on rep count change or motion type detection */
         if (motion.rep_count != last_print_cnt) {
             last_print_cnt = motion.rep_count;
@@ -112,3 +120,4 @@ void app_main(void)
         vTaskDelay(pdMS_TO_TICKS(10));  /* 100Hz */
     }
 }
+        
