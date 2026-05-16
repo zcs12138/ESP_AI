@@ -15,7 +15,11 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_http_client.h"
+#include "esp_wifi.h"
 #include "cJSON.h"
+
+/* Certificate bundle for HTTPS */
+extern esp_err_t esp_crt_bundle_attach(void *conf);
 
 static const char *TAG = "llm_client";
 
@@ -28,7 +32,7 @@ static const char *TAG = "llm_client";
 #define SYSTEM_PROMPT \
     "你是一个专业的健身教练助手。用户正在进行穿戴式健身训练。" \
     "根据传感器数据（动作次数、角度、加速度）给出简短的中文纠错建议。" \
-    "要求：1.语言口语化 2.每次反馈不超过50字 3.指出问题并给出正确做法"
+    "要求：1.语言口语化 2.每次反馈不超过30字 3.指出问题并给出正确做法"
 
 /* ── Response buffer ── */
 #define RESPONSE_BUF_SIZE   512
@@ -148,7 +152,20 @@ static bool send_request(const char *user_msg)
         .event_handler = http_event_handler,
         .timeout_ms = 10000,
         .buffer_size = 2048,
+        .crt_bundle_attach = esp_crt_bundle_attach,
     };
+
+    /* Check WiFi before connecting */
+    wifi_ap_record_t ap_info;
+    if (esp_wifi_sta_get_ap_info(&ap_info) != ESP_OK) {
+        ESP_LOGE(TAG, "WiFi not connected, cannot send HTTP");
+        free(req_body);
+        free(s_http_buf);
+        s_http_buf = NULL;
+        return false;
+    }
+    ESP_LOGI(TAG, "WiFi OK, RSSI=%d, sending HTTP...", ap_info.rssi);
+    ESP_LOGI(TAG, "Request body: %s", req_body);
 
     esp_http_client_handle_t client = esp_http_client_init(&config);
     if (!client) {
@@ -165,6 +182,7 @@ static bool send_request(const char *user_msg)
 
     esp_err_t err = esp_http_client_perform(client);
     int status = esp_http_client_get_status_code(client);
+    ESP_LOGI(TAG, "HTTP done: err=%s, status=%d", esp_err_to_name(err), status);
 
     bool success = false;
     if (err == ESP_OK && status == 200) {
@@ -221,6 +239,8 @@ void llm_client_init(const char *api_key)
 void llm_request_feedback(int rep_count, float roll, float pitch,
                           float ax, float ay, float az)
 {
+    ESP_LOGI(TAG, "Requesting AI feedback for rep %d...", rep_count);
+
     char user_msg[256];
     snprintf(user_msg, sizeof(user_msg),
              "训练数据：%d次，腰部角度 roll=%.1f pitch=%.1f，加速度 ax=%.2f ay=%.2f az=%.2f。"
@@ -228,12 +248,12 @@ void llm_request_feedback(int rep_count, float roll, float pitch,
              rep_count, roll, pitch, ax, ay, az);
 
     llm_task_arg_t *arg = malloc(sizeof(llm_task_arg_t));
-    if (!arg) return;
+    if (!arg) { ESP_LOGE(TAG, "malloc failed"); return; }
     strncpy(arg->user_msg, user_msg, sizeof(arg->user_msg) - 1);
     arg->user_msg[sizeof(arg->user_msg) - 1] = '\0';
 
     s_response_ready = false;
-    xTaskCreatePinnedToCore(llm_task, "llm_task", 8192, arg, 3, NULL, 0);
+    xTaskCreatePinnedToCore(llm_task, "llm_task", 16384, arg, 3, NULL, 0);
 }
 
 void llm_request_summary(int rep_count, int duration_sec)
@@ -249,7 +269,7 @@ void llm_request_summary(int rep_count, int duration_sec)
     arg->user_msg[sizeof(arg->user_msg) - 1] = '\0';
 
     s_response_ready = false;
-    xTaskCreatePinnedToCore(llm_task, "llm_task", 8192, arg, 3, NULL, 0);
+    xTaskCreatePinnedToCore(llm_task, "llm_task", 16384, arg, 3, NULL, 0);
 }
 
 bool llm_get_response(char *buf, size_t buf_size)

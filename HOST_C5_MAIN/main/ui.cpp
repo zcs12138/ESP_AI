@@ -56,9 +56,10 @@ static int s_current_page = 0;
 static lv_obj_t *lbl_wifi      = NULL;
 static lv_obj_t *lbl_page_ind  = NULL;
 
-/* Page 1: Button */
+/* Page 1: Button + roller */
 static lv_obj_t *btn_main      = NULL;
 static lv_obj_t *btn_label     = NULL;
+static lv_obj_t *roller_motion = NULL;
 
 /* Page 2: Training */
 static lv_obj_t *lbl_rep_num   = NULL;
@@ -147,14 +148,6 @@ static void tileview_event_cb(lv_event_t *e)
             if (lbl_page_ind) {
                 lv_label_set_text(lbl_page_ind, s_page_icons[i]);
             }
-            /* Show/hide LLM panel: visible on page 2 and 3, hidden on page 1 */
-            if (panel_llm) {
-                if (i == 0) {
-                    lv_obj_add_flag(panel_llm, LV_OBJ_FLAG_HIDDEN);
-                } else {
-                    lv_obj_clear_flag(panel_llm, LV_OBJ_FLAG_HIDDEN);
-                }
-            }
             break;
         }
     }
@@ -167,22 +160,42 @@ static void btn_main_cb(lv_event_t *e)
     s_touch_toggle = true;
 }
 
-/* ── Create Page 1: 只有圆形按钮 ── */
+/* ── Exercise names for roller ── */
+#define ROLLER_OPTIONS \
+    "深蹲\n弓步\n仰卧起坐\n跳跃\n体侧屈\n二头弯举\n肩推\n手臂前举"
+
+/* ── Create Page 1: 运动选择 + 圆形按钮 ── */
 static void create_page_button(lv_obj_t *parent)
 {
+    /* 运动选择滚轮 */
+    roller_motion = lv_roller_create(parent);
+    lv_roller_set_options(roller_motion, ROLLER_OPTIONS, LV_ROLLER_MODE_NORMAL);
+    lv_roller_set_visible_row_count(roller_motion, 3);
+    lv_obj_set_width(roller_motion, 130);
+    lv_obj_set_style_bg_color(roller_motion, COLOR_PANEL, 0);
+    lv_obj_set_style_bg_color(roller_motion, COLOR_CYAN, LV_PART_SELECTED);
+    lv_obj_set_style_text_color(roller_motion, COLOR_TEXT, 0);
+    lv_obj_set_style_text_color(roller_motion, COLOR_WHITE, LV_PART_SELECTED);
+    lv_obj_set_style_text_font(roller_motion, FONT_CN, 0);
+    lv_obj_set_style_text_font(roller_motion, FONT_CN, LV_PART_SELECTED);
+    lv_obj_set_style_border_width(roller_motion, 0, 0);
+    lv_obj_set_style_radius(roller_motion, 8, 0);
+    lv_obj_set_style_radius(roller_motion, 6, LV_PART_SELECTED);
+    lv_obj_align(roller_motion, LV_ALIGN_CENTER, -70, 0);
+
     /* 圆形按钮 */
     btn_main = lv_btn_create(parent);
-    lv_obj_set_size(btn_main, 100, 100);
-    lv_obj_set_style_radius(btn_main, BTN_RADIUS, 0);
+    lv_obj_set_size(btn_main, 90, 90);
+    lv_obj_set_style_radius(btn_main, 45, 0);
     lv_obj_set_style_bg_color(btn_main, COLOR_GREEN, 0);
     lv_obj_set_style_bg_color(btn_main, lv_color_hex(0x00C853), LV_STATE_PRESSED);
-    lv_obj_set_style_border_width(btn_main, 4, 0);
+    lv_obj_set_style_border_width(btn_main, 3, 0);
     lv_obj_set_style_border_color(btn_main, lv_color_hex(0xFFFFFF), 0);
     lv_obj_set_style_border_opa(btn_main, LV_OPA_30, 0);
-    lv_obj_set_style_shadow_width(btn_main, 20, 0);
+    lv_obj_set_style_shadow_width(btn_main, 15, 0);
     lv_obj_set_style_shadow_color(btn_main, COLOR_GREEN, 0);
     lv_obj_set_style_shadow_opa(btn_main, LV_OPA_30, 0);
-    lv_obj_center(btn_main);
+    lv_obj_align(btn_main, LV_ALIGN_CENTER, 65, 0);
     lv_obj_add_event_cb(btn_main, btn_main_cb, LV_EVENT_CLICKED, NULL);
 
     /* 按钮文字 */
@@ -319,8 +332,6 @@ void ui_init(void)
     lv_obj_set_style_radius(panel_llm, 0, 0);
     lv_obj_set_style_pad_all(panel_llm, PADDING, 0);
     lv_obj_clear_flag(panel_llm, LV_OBJ_FLAG_SCROLLABLE);
-    /* 默认隐藏（页面1） */
-    lv_obj_add_flag(panel_llm, LV_OBJ_FLAG_HIDDEN);
 
     create_label(panel_llm, LV_SYMBOL_EYE_OPEN,
                  FONT_CN, COLOR_CYAN, LV_TEXT_ALIGN_LEFT);
@@ -491,4 +502,32 @@ bool ui_check_touch_toggle(void)
         return true;
     }
     return false;
+}
+
+motion_type_t ui_get_selected_motion(void)
+{
+    if (!roller_motion) return MOTION_UNKNOWN;
+
+    /* Map roller index to motion_type_t */
+    static const motion_type_t roller_map[] = {
+        MOTION_SQUAT,
+        MOTION_LUNGE,
+        MOTION_SITUP,
+        MOTION_JUMP,
+        MOTION_SIDEBEND,
+        MOTION_BICEP_CURL,
+        MOTION_OVERHEAD_PRESS,
+        MOTION_ARM_RAISE,
+    };
+
+    uint16_t sel = 0;
+    if (lvgl_port_lock(10)) {
+        sel = lv_roller_get_selected(roller_motion);
+        lvgl_port_unlock();
+    }
+
+    if (sel < sizeof(roller_map) / sizeof(roller_map[0])) {
+        return roller_map[sel];
+    }
+    return MOTION_SQUAT;
 }

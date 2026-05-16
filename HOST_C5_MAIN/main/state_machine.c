@@ -7,8 +7,8 @@
 #define TRAIN_START_ACC_TH     0.35f
 #define TRAIN_STOP_COUNT       20
 
-/* ── Motion detection window (600ms at 100Hz) ── */
-#define DETECT_WINDOW_SIZE     60
+/* ── Motion detection window (250ms at 100Hz) ── */
+#define DETECT_WINDOW_SIZE     25
 
 /* ── Squat thresholds (waist pitch) ── */
 #define SQUAT_DOWN_PITCH       -8.0f
@@ -317,34 +317,26 @@ void motion_state_update(motion_state_t *st,
                          const imu_fused_t *waist,
                          const imu_fused_t *wrist)
 {
+    /* Training is controlled only by touch button (is_training set externally).
+     * Auto-stop training after prolonged idle. */
     static int idle_cnt = 0;
 
-    /* Check if both sensors show movement */
     bool waist_move = fabsf(waist->ax) > TRAIN_START_ACC_TH ||
                       fabsf(waist->ay) > TRAIN_START_ACC_TH ||
                       fabsf(waist->az - 1.0f) > TRAIN_START_ACC_TH;
 
-    bool wrist_move = fabsf(wrist->ax) > 0.3f ||
-                      fabsf(wrist->ay - 1.0f) > 0.3f ||
-                      fabsf(wrist->gx) > 30.0f ||
-                      fabsf(wrist->gy) > 30.0f;
+    if (!st->is_training) return;
 
-    if (waist_move || wrist_move) {
-        st->is_training = true;
+    /* Count idle samples when training is active */
+    if (waist_move) {
         idle_cnt = 0;
     } else {
         idle_cnt++;
-        if (idle_cnt > TRAIN_STOP_COUNT) {
-            st->is_training = false;
+        if (idle_cnt > 300) {  /* ~3 seconds of no movement → reset phase only */
             st->phase = PHASE_IDLE;
-            if (st->motion_type != MOTION_UNKNOWN) {
-                st->motion_type = MOTION_UNKNOWN;
-                detect_reset();
-            }
+            idle_cnt = 0;
         }
     }
-
-    if (!st->is_training) return;
 
     /* ── Detection phase ── */
     if (st->motion_type == MOTION_UNKNOWN) {
@@ -369,7 +361,8 @@ void motion_state_update(motion_state_t *st,
         if (wrist->pitch < s_detect.wrist_pitch_min) s_detect.wrist_pitch_min = wrist->pitch;
         if (wrist->pitch > s_detect.wrist_pitch_max) s_detect.wrist_pitch_max = wrist->pitch;
 
-        if (wrist_move) s_detect.wrist_active = true;
+        if (fabsf(wrist->gx) > 30.0f || fabsf(wrist->gy) > 30.0f)
+            s_detect.wrist_active = true;
         s_detect.count++;
 
         if (s_detect.count >= DETECT_WINDOW_SIZE) {

@@ -22,19 +22,18 @@ void espnow_send_init(void)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
 
-    ESP_ERROR_CHECK(esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE));
+    /* Set channel — must match C5's AP channel (iPhone hotspot = usually ch 6) */
+    ESP_ERROR_CHECK(esp_wifi_set_channel(6, WIFI_SECOND_CHAN_NONE));
 
     ESP_ERROR_CHECK(esp_now_init());
 
     esp_now_peer_info_t peerInfo = {0};
     memcpy(peerInfo.peer_addr, host_mac, 6);
-
-    peerInfo.channel = 1;
+    peerInfo.channel = 6;
     peerInfo.encrypt = false;
-
     ESP_ERROR_CHECK(esp_now_add_peer(&peerInfo));
 
-    printf("ESP-NOW SEND INIT OK\n");
+    printf("ESP-NOW SEND INIT OK (channel 1)\n");
 }
 
 void espnow_send_imu(imu_packet_t *pkt)

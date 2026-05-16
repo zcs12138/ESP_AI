@@ -21,6 +21,12 @@ void ui_update_llm(const char *llm_text);
  */
 bool ui_check_touch_toggle(void);
 
+/**
+ * @brief Get the motion type selected by the user on page 1.
+ * @return Selected motion_type_t (MOTION_SQUAT, MOTION_LUNGE, etc.)
+ */
+motion_type_t ui_get_selected_motion(void);
+
 #ifdef __cplusplus
 }
 #endif

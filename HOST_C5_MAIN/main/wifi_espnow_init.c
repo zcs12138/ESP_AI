@@ -26,7 +26,10 @@ static void wifi_event_handler(void *arg, esp_event_base_t base,
         esp_wifi_connect();
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *evt = (ip_event_got_ip_t *)data;
-        ESP_LOGI(TAG, "WiFi CONNECTED  IP=" IPSTR, IP2STR(&evt->ip_info.ip));
+        wifi_ap_record_t ap_info;
+        esp_wifi_sta_get_ap_info(&ap_info);
+        ESP_LOGI(TAG, "WiFi CONNECTED  IP=" IPSTR "  CH=%d  RSSI=%d",
+                 IP2STR(&evt->ip_info.ip), ap_info.primary, ap_info.rssi);
         s_wifi_connected = true;
     }
 }
