@@ -12,9 +12,15 @@
 #include "esp_check.h"
 #include "driver/i2s_pdm.h"
 #include "soc/gpio_sig_map.h"
-#include "soc/io_mux_reg.h"
-#include "hal/rtc_io_hal.h"
-#include "hal/gpio_ll.h"
+#include "board_custom_configs.h"
+
+/* Exposed so audio_out can fix PDM scaling after esp_codec_dev_open */
+static i2s_chan_handle_t s_audio_tx_handle = NULL;
+
+i2s_chan_handle_t audio_dac_get_tx_handle(void)
+{
+    return s_audio_tx_handle;
+}
 
 static const char *TAG = "SETUP_DEVICE";
 
@@ -181,7 +187,7 @@ CUSTOM_DEVICE_IMPLEMENT(audio_adc, adc_audio_in_init, adc_audio_in_deinit);
 static int adc_audio_out_init(void *config, int cfg_size, void **device_handle)
 {
     esp_err_t ret = ESP_OK;
-    static i2s_chan_handle_t tx_handle_ = NULL;
+    s_audio_tx_handle = NULL;
     dev_custom_audio_dac_config_t *dev_cfg = (dev_custom_audio_dac_config_t *)config;
     ESP_LOGI(TAG, "Initializing %s device", dev_cfg->name);
     dev_audio_codec_handles_t *codec_handles = (dev_audio_codec_handles_t *)calloc(1, sizeof(dev_audio_codec_handles_t));
@@ -189,7 +195,7 @@ static int adc_audio_out_init(void *config, int cfg_size, void **device_handle)
 
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan_cfg.auto_clear = true; // Auto clear the legacy data in the DMA buffer
-    ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, &tx_handle_, NULL));
+    ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, &s_audio_tx_handle, NULL));
 
     i2s_pdm_tx_config_t pdm_cfg_default = BSP_I2S_DUPLEX_MONO_CFG(dev_cfg->sample_rate_hz, dev_cfg->speaker_p_io);
     pdm_cfg_default.clk_cfg.up_sample_fs = 480; // ;AUDIO_OUTPUT_SAMPLE_RATE / 100;
@@ -199,7 +205,7 @@ static int adc_audio_out_init(void *config, int cfg_size, void **device_handle)
     pdm_cfg_default.slot_cfg.sinc_scale = I2S_PDM_SIG_SCALING_MUL_4;
     const i2s_pdm_tx_config_t *p_i2s_cfg = &pdm_cfg_default;
 
-    ESP_ERROR_CHECK(i2s_channel_init_pdm_tx_mode(tx_handle_, p_i2s_cfg));
+    ESP_ERROR_CHECK(i2s_channel_init_pdm_tx_mode(s_audio_tx_handle, p_i2s_cfg));
 
     static audio_codec_if_t codec_if = {
         .open = _open,
@@ -211,19 +217,18 @@ static int adc_audio_out_init(void *config, int cfg_size, void **device_handle)
     audio_codec_i2s_cfg_t i2s_cfg = {
         .port = I2S_NUM_0,
         .rx_handle = NULL,
-        .tx_handle = tx_handle_,
+        .tx_handle = s_audio_tx_handle,
     };
     const audio_codec_data_if_t *i2s_data_if = audio_codec_new_i2s_data(&i2s_cfg);
 
-    i2s_channel_enable(tx_handle_);
+    i2s_channel_enable(s_audio_tx_handle);
 
-    gpio_set_drive_capability(dev_cfg->speaker_p_io, GPIO_DRIVE_CAP_0);
+    gpio_set_drive_capability(dev_cfg->speaker_p_io, GPIO_DRIVE_CAP_2);
 
     if (dev_cfg->speaker_n_io != GPIO_NUM_NC) {
-        PIN_FUNC_SELECT(IO_MUX_GPIO10_REG, PIN_FUNC_GPIO);
         gpio_set_direction(dev_cfg->speaker_n_io, GPIO_MODE_OUTPUT);
         esp_rom_gpio_connect_out_signal(dev_cfg->speaker_n_io, I2SO_SD_OUT_IDX, 1, 0);
-        gpio_set_drive_capability(dev_cfg->speaker_n_io, GPIO_DRIVE_CAP_0);
+        gpio_set_drive_capability(dev_cfg->speaker_n_io, GPIO_DRIVE_CAP_2);
     }
 
     esp_codec_dev_cfg_t codec_dev_cfg = {

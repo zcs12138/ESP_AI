@@ -4,11 +4,11 @@
 
 #include "i2c_bus.h"
 #include "bmi270_api.h"
+#include "driver/i2c_master.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_board_manager.h"
 
-#define I2C_MASTER_SCL_IO   3
-#define I2C_MASTER_SDA_IO   2
 #define I2C_MASTER_NUM      I2C_NUM_0
 #define I2C_MASTER_FREQ_HZ  200000
 
@@ -25,30 +25,49 @@ bool imu_host_init(void)
     gpio_set_direction(GPIO_NUM_9, GPIO_MODE_OUTPUT);
     gpio_set_level(GPIO_NUM_9, 0);
 
-    /* 2) Sensor power — official example does NOT control GPIO 5;
-     *    the ShuttleBoard should be powered from the 3.3V rail directly.
-     *    If BMI270 init fails without this, wire VDD_SENSOR to 3.3V. */
-    // gpio_set_direction(GPIO_NUM_5, GPIO_MODE_OUTPUT);
-    // gpio_set_level(GPIO_NUM_5, 1);
-    // vTaskDelay(pdMS_TO_TICKS(50));
+    /* 2) Get I2C bus handle from board_manager (avoids double-init conflict) */
+    i2c_master_bus_handle_t master_handle = NULL;
+    esp_err_t bm_ret = esp_board_manager_get_periph_handle("i2c_master",
+                                                            (void **)&master_handle);
+    if (bm_ret != ESP_OK || master_handle == NULL) {
+        ESP_LOGE("IMU", "Failed to get I2C handle from board_manager: %s",
+                 esp_err_to_name(bm_ret));
+        return false;
+    }
 
-    /* 3) I2C bus */
+    /* Wrap the master bus handle in an i2c_bus handle via the V2 reuse path.
+     * The config fields are ignored when the bus already exists (V2 reuses
+     * the board_manager's handle via i2c_master_get_bus_handle). */
     i2c_config_t conf = {
         .mode = I2C_MODE_MASTER,
-        .sda_io_num = I2C_MASTER_SDA_IO,
-        .scl_io_num = I2C_MASTER_SCL_IO,
+        .sda_io_num = 2,
+        .scl_io_num = 3,
         .sda_pullup_en = GPIO_PULLUP_ENABLE,
         .scl_pullup_en = GPIO_PULLUP_ENABLE,
-        .master.clk_speed = I2C_MASTER_FREQ_HZ,
+        .master.clk_speed = 200000,
     };
-
     s_bus = i2c_bus_create(I2C_MASTER_NUM, &conf);
-    if (!s_bus) return false;
+    if (!s_bus) {
+        ESP_LOGE("IMU", "i2c_bus_create failed");
+        return false;
+    }
+    ESP_LOGI("IMU", "I2C bus ready");
 
-    /* 5) BMI270 create */
+    /* 3) BMI270 sensor create */
     esp_err_t ret = bmi270_sensor_create(s_bus, &s_handle,
                                          bmi270_config_file, 0);
-    if (ret != ESP_OK || !s_handle) return false;
+    if (ret != ESP_OK || !s_handle) {
+        ESP_LOGE("IMU", "BMI270 create failed: %s (err=0x%x)",
+                 esp_err_to_name(ret), ret);
+        /* Retry once after delay */
+        vTaskDelay(pdMS_TO_TICKS(100));
+        ret = bmi270_sensor_create(s_bus, &s_handle, bmi270_config_file, 0);
+        if (ret != ESP_OK || !s_handle) {
+            ESP_LOGE("IMU", "BMI270 retry also failed");
+            return false;
+        }
+    }
+    ESP_LOGI("IMU", "BMI270 created OK");
 
     /* 6) Configure accel ±2g 200Hz, gyro ±2000dps 200Hz */
     struct bmi2_sens_config config[2];

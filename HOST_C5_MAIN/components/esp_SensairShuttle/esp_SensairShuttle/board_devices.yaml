@@ -55,3 +55,12 @@ devices:
           swap_xy: true
           mirror_x: true
           mirror_y: true
+
+  # Speaker (PDM output)
+  - name: audio_dac
+    type: custom
+    version: default
+    config:
+      sample_rate_hz: 16000
+      speaker_p_io: 7
+      speaker_n_io: 8

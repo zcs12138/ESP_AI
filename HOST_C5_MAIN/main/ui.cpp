@@ -47,7 +47,7 @@ static int s_current_page = 0;
 #define SCREEN_W        284
 #define SCREEN_H        240
 #define STATUS_BAR_H    28
-#define LLM_PANEL_H     58
+#define LLM_PANEL_H     80
 #define CONTENT_H       (SCREEN_H - STATUS_BAR_H - LLM_PANEL_H)
 #define PADDING         8
 #define BTN_RADIUS      50
@@ -340,7 +340,7 @@ void ui_init(void)
     lbl_llm = create_label(panel_llm, "AI 教练就绪...",
                            FONT_CN, COLOR_TEXT, LV_TEXT_ALIGN_LEFT);
     lv_label_set_long_mode(lbl_llm, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(lbl_llm, SCREEN_W - 3 * PADDING);
+    lv_obj_set_width(lbl_llm, SCREEN_W - 2 * PADDING);
     lv_obj_align(lbl_llm, LV_ALIGN_TOP_LEFT, 0, 18);
 
     lvgl_port_unlock();

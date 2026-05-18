@@ -15,8 +15,35 @@
 #include "display.h"
 #include "ui.h"
 #include "llm_client.h"
+#include "audio_out.h"
+#include "tts_client.h"
+
+#if __has_include("app_secrets.h")
+#include "app_secrets.h"
+#else
+#warning "app_secrets.h not found — copy app_secrets.h.template and fill in your API keys"
+#define APP_LLM_API_KEY         "your_api_key_here"
+#define APP_TTS_APPID           "your_appid_here"
+#define APP_TTS_ACCESS_TOKEN    "your_access_token_here"
+#endif
 
 static const char *TAG = "APP";
+
+/* motion_type_t → 中文名称 */
+static const char *motion_name(motion_type_t mt)
+{
+    switch (mt) {
+        case MOTION_SQUAT:          return "深蹲";
+        case MOTION_LUNGE:          return "弓步";
+        case MOTION_SITUP:          return "仰卧起坐";
+        case MOTION_JUMP:           return "跳跃";
+        case MOTION_SIDEBEND:       return "体侧屈";
+        case MOTION_BICEP_CURL:     return "二头弯举";
+        case MOTION_OVERHEAD_PRESS: return "肩推";
+        case MOTION_ARM_RAISE:      return "手臂前举";
+        default:                    return "未知动作";
+    }
+}
 
 /* imu_fused_t → imu_packet_t 转换（给 fusion_update 用） */
 static void fused_to_packet(const imu_fused_t *f, imu_packet_t *p)
@@ -54,12 +81,18 @@ void app_main(void)
     fusion_init();
     motion_state_init(&motion);
 
+    /* Audio output (speaker) */
+    audio_out_init();
+
     /* Display init (must be after imu_host_init for shared I2C bus / touch) */
     display_init();
     ui_init();
 
-    /* LLM client init (replace with your actual API key) */
-    llm_client_init("sk-0faa5d900dab4d45a874d27c0e45a0c2g9hbs0qh8ljr42vq");
+    /* LLM client init */
+    llm_client_init(APP_LLM_API_KEY);
+
+    /* TTS client init — V3 API, seed-tts-2.0, X-Api-App-Id auth */
+    tts_client_init(APP_TTS_APPID, APP_TTS_ACCESS_TOKEN);
 
     uint32_t last_print_cnt = 0;
     bool ch_printed = false;
@@ -99,11 +132,14 @@ void app_main(void)
         if (motion.rep_count != last_print_cnt) {
             last_print_cnt = motion.rep_count;
             if (motion.is_training && motion.rep_count > 0 &&
-                motion.rep_count % 5 == 0) {
+                motion.rep_count % 5 == 0 && !tts_is_busy()) {
                 llm_request_feedback(motion.rep_count,
+                                     motion_name(motion.motion_type),
                                      waist_fused.roll, waist_fused.pitch,
                                      waist_fused.ax, waist_fused.ay,
-                                     waist_fused.az);
+                                     waist_fused.az,
+                                     wrist_raw.ax, wrist_raw.ay,
+                                     wrist_raw.az);
             }
         }
 
@@ -112,6 +148,8 @@ void app_main(void)
             strncpy(llm_display, llm_buf, sizeof(llm_display) - 1);
             llm_display[sizeof(llm_display) - 1] = '\0';
             ui_update_llm(llm_display);
+            /* Play TTS voice feedback (async, skipped if still busy) */
+            tts_request(llm_display);
         }
 
         /* Update display every ~200ms */

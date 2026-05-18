@@ -11,7 +11,8 @@
       "Bash(ls -d /d/ESP*/)",
       "Read(//d//**)",
       "Bash(idf.py reconfigure *)",
-      "Bash(git checkout *)"
+      "Bash(git checkout *)",
+      "Bash(git *)"
     ]
   }
 }

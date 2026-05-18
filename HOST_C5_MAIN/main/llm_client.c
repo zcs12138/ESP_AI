@@ -23,16 +23,17 @@ extern esp_err_t esp_crt_bundle_attach(void *conf);
 
 static const char *TAG = "llm_client";
 
-/* ── Configuration — replace with your actual values ── */
-#define DOUBAO_API_KEY      "YOUR_VEI_API_KEY_HERE"
+/* ── Fallback (override via llm_client_init) ── */
+#define DOUBAO_API_KEY      ""
 #define DOUBAO_API_URL      "https://ai-gateway.vei.volces.com/v1/chat/completions"
 #define DOUBAO_MODEL        "doubao-seed-1.6-vision"
 
 /* ── System prompt for fitness trainer ── */
 #define SYSTEM_PROMPT \
     "你是一个专业的健身教练助手。用户正在进行穿戴式健身训练。" \
-    "根据传感器数据（动作次数、角度、加速度）给出简短的中文纠错建议。" \
-    "要求：1.语言口语化 2.每次反馈不超过30字 3.指出问题并给出正确做法"
+    "根据传感器数据（动作类型、次数、角度、加速度）判断动作是否标准。" \
+    "如果动作有问题，指出问题并给出正确做法；如果动作标准，给予简短鼓励。" \
+    "要求：1.语言口语化 2.每次反馈不超过30字"
 
 /* ── Response buffer ── */
 #define RESPONSE_BUF_SIZE   512
@@ -41,7 +42,7 @@ static volatile bool s_response_ready = false;
 static char s_api_key[128] = DOUBAO_API_KEY;
 
 /* ── HTTP response accumulation ── */
-#define HTTP_BUF_SIZE       2048
+#define HTTP_BUF_SIZE       8192
 static char *s_http_buf = NULL;
 static int   s_http_len = 0;
 
@@ -180,8 +181,19 @@ static bool send_request(const char *user_msg)
     esp_http_client_set_header(client, "Authorization", auth_header);
     esp_http_client_set_post_field(client, req_body, strlen(req_body));
 
-    esp_err_t err = esp_http_client_perform(client);
-    int status = esp_http_client_get_status_code(client);
+    /* Retry up to 3 times on transient errors (EAGAIN, timeout, etc.) */
+    esp_err_t err = ESP_FAIL;
+    int status = -1;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        s_http_len = 0;
+        s_http_buf[0] = '\0';
+        err = esp_http_client_perform(client);
+        status = esp_http_client_get_status_code(client);
+        if (err == ESP_OK && status == 200) break;
+        ESP_LOGW(TAG, "HTTP attempt %d: err=%s status=%d",
+                 attempt + 1, esp_err_to_name(err), status);
+        if (attempt < 2) vTaskDelay(pdMS_TO_TICKS(2000));
+    }
     ESP_LOGI(TAG, "HTTP done: err=%s, status=%d", esp_err_to_name(err), status);
 
     bool success = false;
@@ -192,14 +204,10 @@ static bool send_request(const char *user_msg)
             ESP_LOGI(TAG, "LLM response: %s", s_response_buf);
         } else {
             ESP_LOGE(TAG, "Failed to parse LLM response");
-            ESP_LOGD(TAG, "Raw response: %s", s_http_buf ? s_http_buf : "(null)");
+            ESP_LOGW(TAG, "Raw: %.200s", s_http_buf ? s_http_buf : "(null)");
         }
     } else {
-        ESP_LOGE(TAG, "HTTP request failed: err=%s, status=%d",
-                 esp_err_to_name(err), status);
-        if (s_http_buf) {
-            ESP_LOGD(TAG, "Response body: %s", s_http_buf);
-        }
+        ESP_LOGE(TAG, "HTTP request failed after 3 attempts");
     }
 
     esp_http_client_cleanup(client);
@@ -212,7 +220,7 @@ static bool send_request(const char *user_msg)
 
 /* ── Background task for async LLM requests ── */
 typedef struct {
-    char user_msg[256];
+    char user_msg[384];
 } llm_task_arg_t;
 
 static void llm_task(void *arg)
@@ -236,16 +244,22 @@ void llm_client_init(const char *api_key)
     ESP_LOGI(TAG, "LLM client initialized");
 }
 
-void llm_request_feedback(int rep_count, float roll, float pitch,
-                          float ax, float ay, float az)
+void llm_request_feedback(int rep_count, const char *motion_name,
+                          float roll, float pitch,
+                          float waist_ax, float waist_ay, float waist_az,
+                          float wrist_ax, float wrist_ay, float wrist_az)
 {
-    ESP_LOGI(TAG, "Requesting AI feedback for rep %d...", rep_count);
+    ESP_LOGI(TAG, "Requesting AI feedback for %s rep %d...", motion_name, rep_count);
 
-    char user_msg[256];
+    char user_msg[384];
     snprintf(user_msg, sizeof(user_msg),
-             "训练数据：%d次，腰部角度 roll=%.1f pitch=%.1f，加速度 ax=%.2f ay=%.2f az=%.2f。"
-             "请给出简短的纠错建议。",
-             rep_count, roll, pitch, ax, ay, az);
+             "动作：%s，第%d次。"
+             "腰部角度 roll=%.1f pitch=%.1f，腰部加速度 ax=%.2f ay=%.2f az=%.2f。"
+             "手腕加速度 ax=%.2f ay=%.2f az=%.2f。"
+             "请针对该动作给出简短的纠错建议。",
+             motion_name, rep_count,
+             roll, pitch, waist_ax, waist_ay, waist_az,
+             wrist_ax, wrist_ay, wrist_az);
 
     llm_task_arg_t *arg = malloc(sizeof(llm_task_arg_t));
     if (!arg) { ESP_LOGE(TAG, "malloc failed"); return; }

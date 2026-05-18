@@ -21,6 +21,9 @@ sdkconfig.old
 .DS_Store
 Thumbs.db
 
+# Secrets (API keys, tokens)
+**/app_secrets.h
+
 # Python
 __pycache__/
 *.pyc

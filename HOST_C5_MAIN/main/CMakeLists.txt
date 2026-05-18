@@ -12,6 +12,8 @@ idf_component_register(
         "display.cpp"
         "ui.cpp"
         "cn_font.c"
+        "audio_out.c"
+        "tts_client.c"
         # esp_board_manager generated board config (from idf.py bmgr)
         "${CMAKE_CURRENT_SOURCE_DIR}/../components/gen_bmgr_codes/gen_board_info.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/../components/gen_bmgr_codes/gen_board_periph_config.c"
@@ -30,6 +32,7 @@ idf_component_register(
         "${CMAKE_CURRENT_SOURCE_DIR}/../managed_components/espressif__esp_board_manager/peripherals/periph_spi"
         "${CMAKE_CURRENT_SOURCE_DIR}/../managed_components/espressif__esp_board_manager/devices/dev_display_lcd"
         "${CMAKE_CURRENT_SOURCE_DIR}/../managed_components/espressif__esp_board_manager/devices/dev_lcd_touch_i2c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../managed_components/espressif__esp_board_manager/devices/dev_audio_codec"
 
     REQUIRES
         esp_wifi
