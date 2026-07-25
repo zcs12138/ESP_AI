@@ -22,6 +22,7 @@
 
 #include "esp_lvgl_port.h"
 #include "esp_lvgl_port_disp.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "lvgl.h"
 
@@ -33,6 +34,8 @@ static constexpr int  LVGL_TASK_CORE_ID         = 0;
 static constexpr int  LVGL_TASK_STACK_SIZE      = 20 * 1024;
 static constexpr int  LVGL_TASK_MAX_SLEEP_MS    = 500;
 static constexpr int  LVGL_TASK_TIMER_PERIOD_MS = 5;
+static constexpr int  LVGL_BUFFER_LINES          = 40;
+static constexpr int  LVGL_DMA_RESERVE_BYTES     = 8 * 1024;
 static constexpr int  BRIGHTNESS_MIN            = 10;
 static constexpr int  BRIGHTNESS_MAX            = 100;
 static constexpr int  BRIGHTNESS_DEFAULT        = 100;
@@ -112,14 +115,27 @@ static bool init_lvgl_port(void)
         return false;
     }
 
-    /* Display config — matches factory_demo display.cpp:
-     *   buffer_size = lcd_width * 50, double_buffer, DMA, swap_bytes
+    /* 保留内部 DMA 内存给 Wi-Fi/I2S。内存充足时使用双缓冲，否则在第一次
+     * 分配前主动降级为单缓冲，避免 esp_lvgl_port 的 buf2 失败路径。 */
+    uint32_t buffer_pixels = static_cast<uint32_t>(lcd_cfg->lcd_width *
+                                                    LVGL_BUFFER_LINES);
+    size_t buffer_bytes = static_cast<size_t>(buffer_pixels) * sizeof(uint16_t);
+    size_t dma_free = heap_caps_get_free_size(MALLOC_CAP_DMA);
+    size_t dma_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA);
+    bool use_double_buffer = dma_largest >= buffer_bytes &&
+                             dma_free >= buffer_bytes * 2 + LVGL_DMA_RESERVE_BYTES;
+    ESP_LOGI(TAG, "LVGL DMA heap: free=%u largest=%u, buffer=%u x %s",
+             (unsigned)dma_free, (unsigned)dma_largest, (unsigned)buffer_bytes,
+             use_double_buffer ? "2" : "1");
+
+    /* Display config:
+     *   40-line partial buffers, DMA, swap_bytes
      *   rotation from board_devices.yaml: swap_xy=true, mirror_x=true */
     lvgl_port_display_cfg_t disp_cfg = {
         .io_handle    = lcd_handles->io_handle,
         .panel_handle = lcd_handles->panel_handle,
-        .buffer_size  = static_cast<uint32_t>(lcd_cfg->lcd_width * 50),
-        .double_buffer = true,
+        .buffer_size  = buffer_pixels,
+        .double_buffer = use_double_buffer,
         .hres         = lcd_cfg->lcd_width,
         .vres         = lcd_cfg->lcd_height,
         .monochrome   = false,
