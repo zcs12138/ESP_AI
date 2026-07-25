@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 #include "esp_log.h"
 #include "esp_http_client.h"
 #include "esp_wifi.h"
@@ -40,6 +41,7 @@ static const char *TAG = "llm_client";
 static char s_response_buf[RESPONSE_BUF_SIZE];
 static volatile bool s_response_ready = false;
 static char s_api_key[128] = DOUBAO_API_KEY;
+static portMUX_TYPE s_response_mux = portMUX_INITIALIZER_UNLOCKED;
 
 /* ── HTTP response accumulation ── */
 #define HTTP_BUF_SIZE       8192
@@ -151,7 +153,7 @@ static bool send_request(const char *user_msg)
         .url = DOUBAO_API_URL,
         .method = HTTP_METHOD_POST,
         .event_handler = http_event_handler,
-        .timeout_ms = 10000,
+        .timeout_ms = 20000,
         .buffer_size = 2048,
         .crt_bundle_attach = esp_crt_bundle_attach,
     };
@@ -198,9 +200,14 @@ static bool send_request(const char *user_msg)
 
     bool success = false;
     if (err == ESP_OK && status == 200) {
-        success = parse_response(s_http_buf, s_response_buf, RESPONSE_BUF_SIZE);
+        char parsed_response[RESPONSE_BUF_SIZE];
+        success = parse_response(s_http_buf, parsed_response, sizeof(parsed_response));
         if (success) {
+            portENTER_CRITICAL(&s_response_mux);
+            strncpy(s_response_buf, parsed_response, sizeof(s_response_buf) - 1);
+            s_response_buf[sizeof(s_response_buf) - 1] = '\0';
             s_response_ready = true;
+            portEXIT_CRITICAL(&s_response_mux);
             ESP_LOGI(TAG, "LLM response: %s", s_response_buf);
         } else {
             ESP_LOGE(TAG, "Failed to parse LLM response");
@@ -223,12 +230,28 @@ typedef struct {
     char user_msg[384];
 } llm_task_arg_t;
 
+#define LLM_REQUEST_QUEUE_LEN 3
+static QueueHandle_t s_request_queue = NULL;
+static TaskHandle_t s_worker_task = NULL;
+
 static void llm_task(void *arg)
 {
-    llm_task_arg_t *task_arg = (llm_task_arg_t *)arg;
-    send_request(task_arg->user_msg);
-    free(task_arg);
-    vTaskDelete(NULL);
+    (void)arg;
+    llm_task_arg_t task_arg;
+    while (xQueueReceive(s_request_queue, &task_arg, portMAX_DELAY) == pdTRUE) {
+        ESP_LOGI(TAG, "LLM worker handling request, msg=%.60s...", task_arg.user_msg);
+        send_request(task_arg.user_msg);
+    }
+}
+
+static void enqueue_request(const char *user_msg)
+{
+    if (!s_request_queue || !s_worker_task || !user_msg) return;
+    llm_task_arg_t request = {0};
+    strncpy(request.user_msg, user_msg, sizeof(request.user_msg) - 1);
+    if (xQueueSend(s_request_queue, &request, 0) != pdTRUE) {
+        ESP_LOGW(TAG, "LLM request queue full; feedback dropped");
+    }
 }
 
 /* ── Public API ── */
@@ -241,6 +264,14 @@ void llm_client_init(const char *api_key)
     }
     s_response_buf[0] = '\0';
     s_response_ready = false;
+    if (!s_request_queue) {
+        s_request_queue = xQueueCreate(LLM_REQUEST_QUEUE_LEN, sizeof(llm_task_arg_t));
+        if (!s_request_queue) { ESP_LOGE(TAG, "Failed to create LLM request queue"); return; }
+    }
+    if (!s_worker_task && xTaskCreate(llm_task, "llm_worker", 8192, NULL, 1,
+                                       &s_worker_task) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create LLM worker"); s_worker_task = NULL;
+    }
     ESP_LOGI(TAG, "LLM client initialized");
 }
 
@@ -261,13 +292,7 @@ void llm_request_feedback(int rep_count, const char *motion_name,
              roll, pitch, waist_ax, waist_ay, waist_az,
              wrist_ax, wrist_ay, wrist_az);
 
-    llm_task_arg_t *arg = malloc(sizeof(llm_task_arg_t));
-    if (!arg) { ESP_LOGE(TAG, "malloc failed"); return; }
-    strncpy(arg->user_msg, user_msg, sizeof(arg->user_msg) - 1);
-    arg->user_msg[sizeof(arg->user_msg) - 1] = '\0';
-
-    s_response_ready = false;
-    xTaskCreatePinnedToCore(llm_task, "llm_task", 16384, arg, 3, NULL, 0);
+    enqueue_request(user_msg);
 }
 
 void llm_request_summary(int rep_count, int duration_sec)
@@ -277,22 +302,18 @@ void llm_request_summary(int rep_count, int duration_sec)
              "训练结束。总计%d次，耗时%d秒。请生成简短的训练总结。",
              rep_count, duration_sec);
 
-    llm_task_arg_t *arg = malloc(sizeof(llm_task_arg_t));
-    if (!arg) return;
-    strncpy(arg->user_msg, user_msg, sizeof(arg->user_msg) - 1);
-    arg->user_msg[sizeof(arg->user_msg) - 1] = '\0';
-
-    s_response_ready = false;
-    xTaskCreatePinnedToCore(llm_task, "llm_task", 16384, arg, 3, NULL, 0);
+    enqueue_request(user_msg);
 }
 
 bool llm_get_response(char *buf, size_t buf_size)
 {
-    if (!s_response_ready) return false;
     if (!buf || buf_size == 0) return false;
+    portENTER_CRITICAL(&s_response_mux);
+    if (!s_response_ready) { portEXIT_CRITICAL(&s_response_mux); return false; }
 
     strncpy(buf, s_response_buf, buf_size - 1);
     buf[buf_size - 1] = '\0';
     s_response_ready = false;
+    portEXIT_CRITICAL(&s_response_mux);
     return true;
 }

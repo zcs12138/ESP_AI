@@ -1,6 +1,6 @@
 dependencies:
   idf: ">=5.5"
-  espressif/esp_board_manager: "^0.5"
+  espressif/esp_board_manager: "^0.5.15"
   espressif/bmi270_sensor: "^0.1.1"
   espressif/i2c_bus: "^1.5.1"
   espressif/esp_lvgl_port: "^2"

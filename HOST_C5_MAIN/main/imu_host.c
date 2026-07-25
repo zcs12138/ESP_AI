@@ -25,7 +25,7 @@ bool imu_host_init(void)
     gpio_set_direction(GPIO_NUM_9, GPIO_MODE_OUTPUT);
     gpio_set_level(GPIO_NUM_9, 0);
 
-    /* 2) Get I2C bus handle from board_manager (avoids double-init conflict) */
+    /* 2) Get I2C bus handle from board_manager */
     i2c_master_bus_handle_t master_handle = NULL;
     esp_err_t bm_ret = esp_board_manager_get_periph_handle("i2c_master",
                                                             (void **)&master_handle);
@@ -34,38 +34,56 @@ bool imu_host_init(void)
                  esp_err_to_name(bm_ret));
         return false;
     }
+    ESP_LOGI("IMU", "Got I2C master handle from board_manager");
 
-    /* Wrap the master bus handle in an i2c_bus handle via the V2 reuse path.
-     * The config fields are ignored when the bus already exists (V2 reuses
-     * the board_manager's handle via i2c_master_get_bus_handle). */
-    i2c_config_t conf = {
+    /* 3) Probe BMI270 directly via master handle */
+    {
+        i2c_device_config_t probe_cfg = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = 0x68,
+            .scl_speed_hz = I2C_MASTER_FREQ_HZ,
+        };
+        i2c_master_dev_handle_t probe_dev = NULL;
+        esp_err_t pr = i2c_master_bus_add_device(master_handle, &probe_cfg, &probe_dev);
+        ESP_LOGI("IMU", "Probe add_device: %s", esp_err_to_name(pr));
+        if (pr == ESP_OK && probe_dev) {
+            uint8_t chip_id = 0;
+            uint8_t reg = 0x00;
+            pr = i2c_master_transmit_receive(probe_dev, &reg, 1, &chip_id, 1, 200);
+            ESP_LOGI("IMU", "BMI270 chip_id=0x%02x (%s)", chip_id, esp_err_to_name(pr));
+            i2c_master_bus_rm_device(probe_dev);
+        }
+    }
+
+    /* 4) Create i2c_bus handle — V2 reuses existing bus via i2c_master_get_bus_handle */
+    s_bus = i2c_bus_create(I2C_NUM_0, &(i2c_config_t){
         .mode = I2C_MODE_MASTER,
         .sda_io_num = 2,
         .scl_io_num = 3,
         .sda_pullup_en = GPIO_PULLUP_ENABLE,
         .scl_pullup_en = GPIO_PULLUP_ENABLE,
-        .master.clk_speed = 200000,
-    };
-    s_bus = i2c_bus_create(I2C_MASTER_NUM, &conf);
+        .master.clk_speed = I2C_MASTER_FREQ_HZ,
+    });
     if (!s_bus) {
         ESP_LOGE("IMU", "i2c_bus_create failed");
         return false;
     }
-    ESP_LOGI("IMU", "I2C bus ready");
+    ESP_LOGI("IMU", "I2C bus handle ready");
 
-    /* 3) BMI270 sensor create */
-    esp_err_t ret = bmi270_sensor_create(s_bus, &s_handle,
-                                         bmi270_config_file, 0);
-    if (ret != ESP_OK || !s_handle) {
-        ESP_LOGE("IMU", "BMI270 create failed: %s (err=0x%x)",
-                 esp_err_to_name(ret), ret);
-        /* Retry once after delay */
-        vTaskDelay(pdMS_TO_TICKS(100));
-        ret = bmi270_sensor_create(s_bus, &s_handle, bmi270_config_file, 0);
-        if (ret != ESP_OK || !s_handle) {
-            ESP_LOGE("IMU", "BMI270 retry also failed");
-            return false;
+    /* 5) BMI270 sensor create — retry */
+    esp_err_t ret = ESP_FAIL;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        if (attempt > 0) {
+            ESP_LOGW("IMU", "BMI270 retry %d/3...", attempt);
+            vTaskDelay(pdMS_TO_TICKS(200));
         }
+        ret = bmi270_sensor_create(s_bus, &s_handle, bmi270_config_file, 0);
+        if (ret == ESP_OK && s_handle) break;
+        ESP_LOGW("IMU", "BMI270 attempt %d: %s", attempt + 1, esp_err_to_name(ret));
+    }
+    if (ret != ESP_OK || !s_handle) {
+        ESP_LOGE("IMU", "BMI270 create failed after 3 attempts");
+        return false;
     }
     ESP_LOGI("IMU", "BMI270 created OK");
 
@@ -84,44 +102,44 @@ bool imu_host_init(void)
     config[1].cfg.gyr.odr         = BMI2_GYR_ODR_200HZ;
     config[1].cfg.gyr.range       = BMI2_GYR_RANGE_2000;
     config[1].cfg.gyr.bwp         = BMI2_GYR_NORMAL_MODE;
-    config[1].cfg.gyr.noise_perf  = BMI2_POWER_OPT_MODE;
     config[1].cfg.gyr.filter_perf = BMI2_PERF_OPT_MODE;
+    config[1].cfg.gyr.noise_perf  = BMI2_PERF_OPT_MODE;
 
     bmi2_set_sensor_config(config, 2, s_handle);
 
-    /* 7) Enable sensors */
-    uint8_t sens_list[2] = { BMI2_ACCEL, BMI2_GYRO };
-    bmi2_sensor_enable(sens_list, 2, s_handle);
+    /* 7) Enable accel + gyro */
+    uint8_t sensor_list[] = { BMI2_ACCEL, BMI2_GYRO };
+    bmi2_sensor_enable(sensor_list, 2, s_handle);
 
-    vTaskDelay(pdMS_TO_TICKS(100));
+    ESP_LOGI("IMU", "BMI270 configured: accel ±2g 200Hz, gyro ±2000dps 200Hz");
+    return true;
+}
 
-    /* 8) Put BMM350 magnetometer into suspend mode (we don't use it)
-     *    BMM350 I2C addr = 0x14
-     *    REG_CMD (0x7E) = 0x00 → suspend (lowest power) */
-    {
-        vTaskDelay(pdMS_TO_TICKS(10));
-        i2c_bus_device_handle_t bmm_dev =
-            i2c_bus_device_create(s_bus, 0x14, I2C_MASTER_FREQ_HZ);
-        if (bmm_dev) {
-            uint8_t suspend_cmd = 0x00;   /* BMM350_PMU_CMD_SUS */
-            esp_err_t bmm_ret = i2c_bus_write_bytes(bmm_dev, 0x7E, 1, &suspend_cmd);
-            if (bmm_ret != ESP_OK) {
-                ESP_LOGE("IMU", "BMM350 suspend write failed: %s", esp_err_to_name(bmm_ret));
-            } else {
-                /* Readback verification */
-                uint8_t readback = 0xFF;
-                vTaskDelay(pdMS_TO_TICKS(5));
-                if (i2c_bus_read_bytes(bmm_dev, 0x7E, 1, &readback) == ESP_OK) {
-                    ESP_LOGI("IMU", "BMM350 CMD reg readback: 0x%02X (expect 0x00)", readback);
-                } else {
-                    ESP_LOGW("IMU", "BMM350 readback failed — device may not be present");
-                }
-            }
-            i2c_bus_device_delete(&bmm_dev);
-        } else {
-            ESP_LOGW("IMU", "BMM350 I2C device create failed (addr 0x14)");
-        }
+bool imu_host_read(imu_fused_t *out)
+{
+    if (!s_handle) return false;
+
+    struct bmi2_sens_data sensor_data;
+    esp_err_t ret = ESP_FAIL;
+    for (int i = 0; i < 3; i++) {
+        ret = bmi2_get_sensor_data(&sensor_data, s_handle);
+        if (ret == ESP_OK) break;
+        vTaskDelay(pdMS_TO_TICKS(1));
     }
+    if (ret != ESP_OK) return false;
+
+    out->ax = (float)sensor_data.acc.x * ACC_SCALE;
+    out->ay = (float)sensor_data.acc.y * ACC_SCALE;
+    out->az = (float)sensor_data.acc.z * ACC_SCALE;
+    out->gx = (float)sensor_data.gyr.x * GYRO_SCALE;
+    out->gy = (float)sensor_data.gyr.y * GYRO_SCALE;
+    out->gz = (float)sensor_data.gyr.z * GYRO_SCALE;
+    out->roll  = 0;
+    out->pitch = 0;
+    out->yaw   = 0;
+    out->grav_x = 0;
+    out->grav_y = 0;
+    out->grav_z = 0;
 
     return true;
 }
@@ -129,27 +147,4 @@ bool imu_host_init(void)
 i2c_bus_handle_t imu_host_get_i2c_bus(void)
 {
     return s_bus;
-}
-
-bool imu_host_read(imu_fused_t *out)
-{
-    if (!s_handle) return false;
-
-    struct bmi2_sens_data sensor_data = {0};
-    if (bmi2_get_sensor_data(&sensor_data, s_handle) != BMI2_OK)
-        return false;
-
-    out->ax = sensor_data.acc.x * ACC_SCALE;
-    out->ay = sensor_data.acc.y * ACC_SCALE;
-    out->az = sensor_data.acc.z * ACC_SCALE;
-
-    out->gx = sensor_data.gyr.x * GYRO_SCALE;
-    out->gy = sensor_data.gyr.y * GYRO_SCALE;
-    out->gz = sensor_data.gyr.z * GYRO_SCALE;
-
-    out->roll  = 0.0f;
-    out->pitch = 0.0f;
-    out->yaw   = 0.0f;
-
-    return true;
 }

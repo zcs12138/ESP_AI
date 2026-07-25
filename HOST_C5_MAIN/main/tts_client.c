@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 #include "esp_log.h"
 #include "esp_http_client.h"
 #include "esp_random.h"
@@ -29,11 +30,15 @@ static const char *TAG = "tts_client";
 
 static char s_appid[64]         = "YOUR_APPID";
 static char s_access_token[128] = "YOUR_TOKEN";
-static volatile bool s_busy     = false;
+static volatile bool s_processing = false;
+#define TTS_REQUEST_QUEUE_LEN 2
+typedef struct { char text[61]; } tts_request_t;
+static QueueHandle_t s_request_queue = NULL;
+static TaskHandle_t s_worker_task = NULL;
 
 /* Buffer sizes — allocated from PSRAM (ESP32-C5 has 8MB) */
 #define HTTP_BUF_CAP    393216   /* 384KB — enough for ~30 Chinese chars of TTS */
-#define B64_BUF_CAP     262144   /* 256KB — accumulated base64 */
+#define B64_BUF_CAP     393216   /* 384KB — accumulated base64 */
 #define PCM_CHUNK       32768    /* 32KB — decode & play in chunks */
 
 static char *s_http_buf = NULL;
@@ -223,12 +228,9 @@ static char *build_json(const char *text)
     return j;
 }
 
-static void tts_task(void *arg)
+static void tts_process(const char *text)
 {
-    char *text = (char *)arg;
-
     char *body = build_json(text);
-    free(text);
     if (!body) { ESP_LOGE(TAG, "json fail"); goto done; }
 
     /* Allocate HTTP response buffer from PSRAM */
@@ -307,8 +309,18 @@ static void tts_task(void *arg)
     free(b64_buf);
 
 done:
-    s_busy = false;
-    vTaskDelete(NULL);
+    return;
+}
+
+static void tts_worker(void *arg)
+{
+    (void)arg;
+    tts_request_t request;
+    while (xQueueReceive(s_request_queue, &request, portMAX_DELAY) == pdTRUE) {
+        s_processing = true;
+        tts_process(request.text);
+        s_processing = false;
+    }
 }
 
 void tts_client_init(const char *appid, const char *access_token)
@@ -321,22 +333,31 @@ void tts_client_init(const char *appid, const char *access_token)
         strncpy(s_access_token, access_token, sizeof(s_access_token) - 1);
         s_access_token[sizeof(s_access_token) - 1] = '\0';
     }
-    s_busy = false;
+    if (!s_request_queue) {
+        s_request_queue = xQueueCreate(TTS_REQUEST_QUEUE_LEN, sizeof(tts_request_t));
+        if (!s_request_queue) { ESP_LOGE(TAG, "Failed to create TTS request queue"); return; }
+    }
+    if (!s_worker_task && xTaskCreate(tts_worker, "tts_worker", 6144, NULL, 1,
+                                       &s_worker_task) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create TTS worker"); s_worker_task = NULL; return;
+    }
     ESP_LOGI(TAG, "TTS init (appid=%s)", s_appid);
 }
 
 void tts_request(const char *text)
 {
     if (!text || !text[0]) return;
-    if (s_busy) { ESP_LOGW(TAG, "busy"); return; }
-
-    char *tc = strdup(text);
-    if (!tc) { ESP_LOGE(TAG, "strdup"); return; }
-
-    s_busy = true;
-    if (xTaskCreatePinnedToCore(tts_task, "tts_task", 12288, tc, 2, NULL, 0) != pdPASS) {
-        ESP_LOGE(TAG, "task fail"); free(tc); s_busy = false;
-    }
+    if (!s_request_queue) return;
+    tts_request_t request = {0};
+    size_t len = strlen(text);
+    if (len >= sizeof(request.text)) len = sizeof(request.text) - 1;
+    memcpy(request.text, text, len);
+    if (xQueueSend(s_request_queue, &request, 0) != pdTRUE)
+        ESP_LOGW(TAG, "TTS request queue full; speech dropped");
 }
 
-bool tts_is_busy(void) { return s_busy; }
+bool tts_is_busy(void)
+{
+    return s_processing ||
+           (s_request_queue && uxQueueMessagesWaiting(s_request_queue) > 0);
+}

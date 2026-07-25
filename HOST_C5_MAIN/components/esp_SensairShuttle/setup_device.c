@@ -86,85 +86,10 @@ esp_err_t lcd_touch_factory_entry_t(esp_lcd_panel_io_handle_t io, const esp_lcd_
     return ESP_OK;
 }
 
-static int _set_mic_gain(const audio_codec_if_t *h, float db)
-{
-    printf("Audio codec set mic gain to %.2f dB\n", db);
-    return ESP_OK;
-}
-
-static int _set_vol(const audio_codec_if_t *h, float db)
-{
-    printf("Audio codec set volume to %.2f dB\n", db);
-    return ESP_OK;
-}
-
-static int _open(const audio_codec_if_t *h, void *cfg, int cfg_size)
-{
-    printf("Audio codec open\n");
-    return ESP_OK;
-}
-
-static bool is_open(const audio_codec_if_t *h)
-{
-    printf("Audio codec is_open\n");
-    return true;
-}
-
 /* audio_adc (microphone) disabled — not used in this project */
-#if 0
-static int adc_audio_in_init(void *config, int cfg_size, void **device_handle)
-{
-    dev_custom_audio_adc_config_t *dev_cfg = (dev_custom_audio_adc_config_t *)config;
-    ESP_LOGI(TAG, "Initializing %s device", dev_cfg->name);
-    dev_audio_codec_handles_t *codec_handles = (dev_audio_codec_handles_t *)calloc(1, sizeof(dev_audio_codec_handles_t));
-    ESP_RETURN_ON_FALSE(codec_handles != NULL, ESP_FAIL, TAG, "Failed to allocate memory for codec handles");
-
-    esp_err_t ret = ESP_OK;
-    audio_codec_adc_cfg_t cfg = DEFAULT_AUDIO_CODEC_ADC_MONO_CFG(dev_cfg->adc_channel, dev_cfg->sample_rate_hz);
-    const audio_codec_data_if_t *adc_if = audio_codec_new_adc_data(&cfg);
-    ESP_GOTO_ON_FALSE(adc_if != NULL, ESP_FAIL, err, TAG, "Failed to create adc data interface");
-
-    static audio_codec_if_t codec_if = {
-        .open = _open,
-        .is_open = is_open,
-        .set_mic_gain = _set_mic_gain,
-        .set_vol = _set_vol,
-    };
-
-    esp_codec_dev_cfg_t codec_dev_cfg = {
-        .dev_type = ESP_CODEC_DEV_TYPE_IN,
-        .data_if = adc_if,
-        .codec_if = &codec_if,
-    };
-    esp_codec_dev_handle_t codec_hdl = esp_codec_dev_new(&codec_dev_cfg);
-    ESP_GOTO_ON_FALSE(codec_hdl != NULL, ESP_FAIL, err, TAG, "Failed to create codec device");
-
-    codec_handles->codec_dev = codec_hdl;
-    codec_handles->data_if = adc_if;
-    codec_handles->codec_if = &codec_if;
-    *device_handle = codec_handles;
-    return ret;
-
-err:
-    if (codec_handles != NULL) {
-        free(codec_handles);
-    }
-    assert(0);
-    return ret;
-}
-
-static int adc_audio_in_deinit(void *device_handle)
-{
-    assert(0);
-    return ESP_OK;
-}
-
-CUSTOM_DEVICE_IMPLEMENT(audio_adc, adc_audio_in_init, adc_audio_in_deinit);
-#endif /* audio_adc disabled */
 
 #include "board_custom_configs.h"
 
-/* Exposed so audio_out can fix PDM scaling after esp_codec_dev_open */
 static i2s_chan_handle_t s_audio_tx_handle = NULL;
 
 i2s_chan_handle_t audio_dac_get_tx_handle(void)
@@ -189,42 +114,23 @@ i2s_chan_handle_t audio_dac_get_tx_handle(void)
 
 int adc_audio_out_init(void *config, int cfg_size, void **device_handle)
 {
-    esp_err_t ret = ESP_OK;
     s_audio_tx_handle = NULL;
     dev_custom_audio_dac_config_t *dev_cfg = (dev_custom_audio_dac_config_t *)config;
     ESP_LOGI(TAG, "Initializing %s device", dev_cfg->name);
-    dev_audio_codec_handles_t *codec_handles = (dev_audio_codec_handles_t *)calloc(1, sizeof(dev_audio_codec_handles_t));
-    ESP_RETURN_ON_FALSE(codec_handles != NULL, ESP_FAIL, TAG, "Failed to allocate memory for codec handles");
 
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-    chan_cfg.auto_clear = true; // Auto clear the legacy data in the DMA buffer
+    chan_cfg.auto_clear = true;
     ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, &s_audio_tx_handle, NULL));
 
-    i2s_pdm_tx_config_t pdm_cfg_default = BSP_I2S_DUPLEX_MONO_CFG(dev_cfg->sample_rate_hz, dev_cfg->speaker_p_io);
-    pdm_cfg_default.clk_cfg.up_sample_fs = 480; // ;AUDIO_OUTPUT_SAMPLE_RATE / 100;
-    pdm_cfg_default.slot_cfg.sd_scale = I2S_PDM_SIG_SCALING_MUL_4;
-    pdm_cfg_default.slot_cfg.hp_scale = I2S_PDM_SIG_SCALING_MUL_4;
-    pdm_cfg_default.slot_cfg.lp_scale = I2S_PDM_SIG_SCALING_MUL_4;
-    pdm_cfg_default.slot_cfg.sinc_scale = I2S_PDM_SIG_SCALING_MUL_4;
-    const i2s_pdm_tx_config_t *p_i2s_cfg = &pdm_cfg_default;
+    i2s_pdm_tx_config_t pdm_cfg = BSP_I2S_DUPLEX_MONO_CFG(dev_cfg->sample_rate_hz, dev_cfg->speaker_p_io);
+    pdm_cfg.clk_cfg.up_sample_fs = 480;
+    pdm_cfg.slot_cfg.sd_scale = I2S_PDM_SIG_SCALING_MUL_4;
+    pdm_cfg.slot_cfg.hp_scale = I2S_PDM_SIG_SCALING_MUL_4;
+    pdm_cfg.slot_cfg.lp_scale = I2S_PDM_SIG_SCALING_MUL_4;
+    pdm_cfg.slot_cfg.sinc_scale = I2S_PDM_SIG_SCALING_MUL_4;
 
-    ESP_ERROR_CHECK(i2s_channel_init_pdm_tx_mode(s_audio_tx_handle, p_i2s_cfg));
-
-    static audio_codec_if_t codec_if = {
-        .open = _open,
-        .is_open = is_open,
-        .set_mic_gain = _set_mic_gain,
-        .set_vol = _set_vol,
-    };
-
-    audio_codec_i2s_cfg_t i2s_cfg = {
-        .port = I2S_NUM_0,
-        .rx_handle = NULL,
-        .tx_handle = s_audio_tx_handle,
-    };
-    const audio_codec_data_if_t *i2s_data_if = audio_codec_new_i2s_data(&i2s_cfg);
-
-    i2s_channel_enable(s_audio_tx_handle);
+    ESP_ERROR_CHECK(i2s_channel_init_pdm_tx_mode(s_audio_tx_handle, &pdm_cfg));
+    ESP_ERROR_CHECK(i2s_channel_enable(s_audio_tx_handle));
 
     gpio_set_drive_capability(dev_cfg->speaker_p_io, GPIO_DRIVE_CAP_2);
 
@@ -234,31 +140,19 @@ int adc_audio_out_init(void *config, int cfg_size, void **device_handle)
         gpio_set_drive_capability(dev_cfg->speaker_n_io, GPIO_DRIVE_CAP_2);
     }
 
-    esp_codec_dev_cfg_t codec_dev_cfg = {
-        .dev_type = ESP_CODEC_DEV_TYPE_OUT,
-        .data_if = i2s_data_if,
-        .codec_if = &codec_if,
-    };
-    esp_codec_dev_handle_t codec_hdl = esp_codec_dev_new(&codec_dev_cfg);
-    ESP_GOTO_ON_FALSE(codec_hdl != NULL, ESP_FAIL, err, TAG, "Failed to create codec device");
-
-    codec_handles->codec_dev = codec_hdl;
-    codec_handles->data_if = i2s_data_if;
-    codec_handles->codec_if = &codec_if;
-    *device_handle = codec_handles;
-    return ret;
-
-err:
-    if (codec_handles != NULL) {
-        free(codec_handles);
-    }
-    assert(0);
-    return ret;
+    /* Store the I2S handle as the device handle for the board manager */
+    *device_handle = (void *)s_audio_tx_handle;
+    return ESP_OK;
 }
 
 int adc_audio_out_deinit(void *device_handle)
 {
-    assert(0);
+    i2s_chan_handle_t handle = (i2s_chan_handle_t)device_handle;
+    if (handle != NULL) {
+        i2s_channel_disable(handle);
+        i2s_del_channel(handle);
+    }
+    s_audio_tx_handle = NULL;
     return ESP_OK;
 }
 

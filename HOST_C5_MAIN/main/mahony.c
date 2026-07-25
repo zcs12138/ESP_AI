@@ -14,6 +14,30 @@ void mahony_init(mahony_t *m, float kp, float ki)
     m->integralFBx = m->integralFBy = m->integralFBz = 0.0f;
 }
 
+bool mahony_set_from_accel(mahony_t *m, float ax, float ay, float az)
+{
+    float norm = sqrtf(ax * ax + ay * ay + az * az);
+    if (norm < 0.5f || !isfinite(norm)) return false;
+    ax /= norm;
+    ay /= norm;
+    az /= norm;
+
+    /* 用重力方向直接初始化 roll/pitch，yaw 设为0。竖戴启动时无需再从
+     * 单位四元数缓慢收敛，避免校零阶段本身产生假动作。 */
+    float roll = atan2f(ay, az);
+    float pitch = asinf(fmaxf(-1.0f, fminf(1.0f, -ax)));
+    float cr = cosf(roll * 0.5f);
+    float sr = sinf(roll * 0.5f);
+    float cp = cosf(pitch * 0.5f);
+    float sp = sinf(pitch * 0.5f);
+    m->q0 = cr * cp;
+    m->q1 = sr * cp;
+    m->q2 = cr * sp;
+    m->q3 = -sr * sp;
+    m->integralFBx = m->integralFBy = m->integralFBz = 0.0f;
+    return true;
+}
+
 void mahony_update(mahony_t *m,
                    float gx, float gy, float gz,
                    float ax, float ay, float az,
@@ -29,10 +53,11 @@ void mahony_update(mahony_t *m,
 
     q0 = m->q0; q1 = m->q1; q2 = m->q2; q3 = m->q3;
 
-    /* 仅在加速度计有效时做修正 */
-    if (!((ax == 0.0f) && (ay == 0.0f) && (az == 0.0f))) {
+    float acc_norm = sqrtf(ax * ax + ay * ay + az * az);
+    /* Linear acceleration is not a gravity reference. */
+    if (acc_norm > 0.75f && acc_norm < 1.25f) {
         /* 归一化加速度计 */
-        recipNorm = 1.0f / sqrtf(ax * ax + ay * ay + az * az);
+        recipNorm = 1.0f / acc_norm;
         ax *= recipNorm;
         ay *= recipNorm;
         az *= recipNorm;
@@ -99,4 +124,13 @@ void mahony_get_euler(const mahony_t *m,
     *yaw = atan2f(2.0f * (m->q0 * m->q3 + m->q1 * m->q2),
                    1.0f - 2.0f * (m->q2 * m->q2 + m->q3 * m->q3))
             * (180.0f / (float)M_PI);
+}
+
+void mahony_get_gravity(const mahony_t *m,
+                        float *gx, float *gy, float *gz)
+{
+    *gx = 2.0f * (m->q1 * m->q3 - m->q0 * m->q2);
+    *gy = 2.0f * (m->q0 * m->q1 + m->q2 * m->q3);
+    *gz = m->q0 * m->q0 - m->q1 * m->q1 -
+          m->q2 * m->q2 + m->q3 * m->q3;
 }

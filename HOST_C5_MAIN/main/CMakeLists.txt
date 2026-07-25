@@ -14,6 +14,8 @@ idf_component_register(
         "cn_font.c"
         "audio_out.c"
         "tts_client.c"
+        "motion_template.c"
+        "scoring.c"
         # esp_board_manager generated board config (from idf.py bmgr)
         "${CMAKE_CURRENT_SOURCE_DIR}/../components/gen_bmgr_codes/gen_board_info.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/../components/gen_bmgr_codes/gen_board_periph_config.c"

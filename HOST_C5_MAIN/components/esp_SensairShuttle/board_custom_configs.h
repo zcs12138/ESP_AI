@@ -24,7 +24,7 @@ typedef struct {
 /**
  * @brief Get the I2S TX channel handle from the audio_dac device.
  *        Call after esp_board_manager_init_device_by_name("audio_dac").
- *        Used to reconfigure PDM slot scaling after esp_codec_dev_open.
+ *        Used to reconfigure PDM slot scaling after init.
  */
 i2s_chan_handle_t audio_dac_get_tx_handle(void);
 
